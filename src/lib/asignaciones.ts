@@ -1,4 +1,6 @@
 import { expandirCuadras } from './cuadras';
+import { formatearFecha } from './fechas';
+import { TERRITORIOS } from './territorios';
 import type { Visita } from './types';
 
 export interface BloqueAsignacion {
@@ -6,6 +8,21 @@ export interface BloqueAsignacion {
   inicio: string;
   /** Vacío cuando la persona no llegó a completar el territorio. */
   fin: string;
+}
+
+/** Fecha que se muestra cuando un territorio no tiene un completado anterior. */
+export const FECHA_COMPLETADO_POR_DEFECTO = '2026-05-30';
+
+export interface FilaPlanAsignacion {
+  numero: number;
+  ultimaTexto: string;
+  /** Un bloque por ronda; `null` cuando la ronda no existe. */
+  bloques: Array<BloqueAsignacion | null>;
+}
+
+export interface PlanAsignacion {
+  nBloques: number;
+  filas: FilaPlanAsignacion[];
 }
 
 /**
@@ -95,4 +112,49 @@ export function ultimaFechaCompletado(visitasPrevias: Visita[], letras: string[]
   }
 
   return ultima;
+}
+
+/**
+ * Construye el plan que se muestra en la pestaña S-13_S.
+ *
+ * Los territorios se mantienen en el orden de `TERRITORIOS` y los bloques
+ * conservan el orden cronológico de las visitas.
+ */
+export function construirPlanAsignacion(
+  visitas: Visita[],
+  desde: string,
+  hasta: string,
+): PlanAsignacion {
+  const bloquesPorTerritorio = new Map<number, BloqueAsignacion[]>();
+  TERRITORIOS.forEach((territorio) => {
+    const enRango = visitas.filter(
+      (visita) =>
+        visita.territorio_id === territorio.numero && visita.fecha >= desde && visita.fecha <= hasta,
+    );
+    bloquesPorTerritorio.set(territorio.numero, construirBloques(enRango, territorio.letras));
+  });
+
+  const nBloques = Math.max(
+    4,
+    ...[...bloquesPorTerritorio.values()].map((bloques) => bloques.length),
+  );
+
+  const filas = TERRITORIOS.map((territorio) => {
+    const bloques = bloquesPorTerritorio.get(territorio.numero) ?? [];
+    const visitasPrevias = visitas.filter(
+      (visita) => visita.territorio_id === territorio.numero && visita.fecha < desde,
+    );
+    const ultima = ultimaFechaCompletado(visitasPrevias, territorio.letras);
+    const ultimaTexto = ultima
+      ? formatearFecha(ultima)
+      : formatearFecha(FECHA_COMPLETADO_POR_DEFECTO);
+
+    return {
+      numero: territorio.numero,
+      ultimaTexto,
+      bloques: Array.from({ length: nBloques }, (_, indice) => bloques[indice] ?? null),
+    };
+  });
+
+  return { nBloques, filas };
 }

@@ -1,6 +1,6 @@
-import { construirBloques, ultimaFechaCompletado, type BloqueAsignacion } from '../../lib/asignaciones';
+import { construirPlanAsignacion } from '../../lib/asignaciones';
+import { columnasExcel, construirDatosExcel } from '../../lib/excel-asignaciones';
 import { formatearFecha, mesISO, primerDiaMes, sumarMeses, ultimoDiaMes } from '../../lib/fechas';
-import { TERRITORIOS } from '../../lib/territorios';
 import type { Visita } from '../../lib/types';
 import { escaparHtml, mostrarMensaje, porId } from '../dom';
 import { suscribir, type EstadoVisitas } from '../store';
@@ -9,9 +9,7 @@ const tabla = porId<HTMLDivElement>('tablaAsignaciones');
 const mesInicioInput = porId<HTMLInputElement>('mesInicio');
 const mesFinInput = porId<HTMLInputElement>('mesFin');
 const mensaje = porId<HTMLParagraphElement>('asignacionesMessage');
-
-// Fecha que se muestra cuando un territorio no tiene un completado anterior.
-const FECHA_COMPLETADO_POR_DEFECTO = '2026-05-30';
+const exportarBtn = porId<HTMLButtonElement>('exportarAsignaciones');
 
 let visitas: Visita[] = [];
 
@@ -27,73 +25,52 @@ function render(): void {
   const [mesDesde, mesHasta] = inicio <= fin ? [inicio, fin] : [fin, inicio];
   const desde = primerDiaMes(mesDesde);
   const hasta = ultimoDiaMes(mesHasta);
+  const plan = construirPlanAsignacion(visitas, desde, hasta);
 
-  const bloquesPorTerritorio = new Map<number, BloqueAsignacion[]>();
-  TERRITORIOS.forEach((territorio) => {
-    const enRango = visitas.filter(
-      (visita) =>
-        visita.territorio_id === territorio.numero && visita.fecha >= desde && visita.fecha <= hasta,
-    );
-    bloquesPorTerritorio.set(territorio.numero, construirBloques(enRango, territorio.letras));
-  });
+  const filas = plan.filas
+    .map((fila) => {
+      const filaNombres: string[] = [];
+      const filaFechas: string[] = [];
 
-  const nBloques = Math.max(
-    4,
-    ...[...bloquesPorTerritorio.values()].map((bloques) => bloques.length),
-  );
+      for (let indice = 0; indice < plan.nBloques; indice++) {
+        const bloque = fila.bloques[indice];
+        const separador = indice > 0 ? ' border-l-2 border-black' : '';
 
-  const filas = TERRITORIOS.map((territorio) => {
-    const bloques = bloquesPorTerritorio.get(territorio.numero) ?? [];
-    const visitasPrevias = visitas.filter(
-      (visita) => visita.territorio_id === territorio.numero && visita.fecha < desde,
-    );
-    const ultima = ultimaFechaCompletado(visitasPrevias, territorio.letras);
+        if (!bloque) {
+          filaNombres.push(
+            `<td colspan="2" class="border-b border-line px-2 py-1 text-center${separador}">${celdaVacia()}</td>`,
+          );
+          filaFechas.push(
+            `<td colspan="2" class="border-b border-line px-2 py-1 text-center${separador}">${celdaVacia()}</td>`,
+          );
+          continue;
+        }
 
-    const filaNombres: string[] = [];
-    const filaFechas: string[] = [];
-
-    for (let indice = 0; indice < nBloques; indice++) {
-      const bloque = bloques[indice];
-      const separador = indice > 0 ? ' border-l-2 border-black' : '';
-
-      if (!bloque) {
         filaNombres.push(
-          `<td colspan="2" class="border-b border-line px-2 py-1 text-center${separador}">${celdaVacia()}</td>`,
+          `<td colspan="2" class="border-b border-line px-2 py-1 text-center font-medium text-sm${separador}">${escaparHtml(bloque.persona)}</td>`,
         );
         filaFechas.push(
-          `<td colspan="2" class="border-b border-line px-2 py-1 text-center${separador}">${celdaVacia()}</td>`,
+          `<td class="border-b border-line px-2 py-1 text-xs text-center whitespace-nowrap${separador}">${formatearFecha(bloque.inicio)}</td>` +
+            `<td class="border-b border-line px-2 py-1 text-xs text-center whitespace-nowrap">${
+              bloque.fin ? formatearFecha(bloque.fin) : celdaVacia()
+            }</td>`,
         );
-        continue;
       }
 
-      filaNombres.push(
-        `<td colspan="2" class="border-b border-line px-2 py-1 text-center font-medium text-sm${separador}">${escaparHtml(bloque.persona)}</td>`,
-      );
-      filaFechas.push(
-        `<td class="border-b border-line px-2 py-1 text-xs text-center whitespace-nowrap${separador}">${formatearFecha(bloque.inicio)}</td>` +
-          `<td class="border-b border-line px-2 py-1 text-xs text-center whitespace-nowrap">${
-            bloque.fin ? formatearFecha(bloque.fin) : celdaVacia()
-          }</td>`,
-      );
-    }
-
-    const ultimaTexto = ultima
-      ? formatearFecha(ultima)
-      : formatearFecha(FECHA_COMPLETADO_POR_DEFECTO);
-
-    return `
+      return `
       <tr>
-        <td rowspan="2" class="border-b border-line px-2 py-1 font-semibold text-center text-slate-800 bg-gradient-to-r from-[#d7e5f0] to-[#b9d4e6]">${territorio.numero}</td>
-        <td rowspan="2" class="border-b border-line px-2 py-1 text-xs text-center bg-surface-2">${ultimaTexto}</td>
+        <td rowspan="2" class="border-b border-line px-2 py-1 font-semibold text-center text-slate-800 bg-gradient-to-r from-[#d7e5f0] to-[#b9d4e6]">${fila.numero}</td>
+        <td rowspan="2" class="border-b border-line px-2 py-1 text-xs text-center bg-surface-2">${fila.ultimaTexto}</td>
         ${filaNombres.join('')}
       </tr>
       <tr>${filaFechas.join('')}</tr>`;
-  }).join('');
+    })
+    .join('');
 
   const encabezadoNombres: string[] = [];
   const encabezadoFechas: string[] = [];
 
-  for (let indice = 0; indice < nBloques; indice++) {
+  for (let indice = 0; indice < plan.nBloques; indice++) {
     const separador = indice > 0 ? ' border-l-2 border-black' : '';
     encabezadoNombres.push(
       `<th colspan="2" class="px-2 py-1 bg-stone text-white${separador}">Asignado a</th>`,
@@ -118,15 +95,50 @@ function render(): void {
     </table>`;
 }
 
+async function exportar(): Promise<void> {
+  const inicio = mesInicioInput.value;
+  const fin = mesFinInput.value;
+  if (!inicio || !fin) {
+    mostrarMensaje(mensaje, 'Selecciona el mes de inicio y el mes de fin.', 'error');
+    return;
+  }
+
+  const [mesDesde, mesHasta] = inicio <= fin ? [inicio, fin] : [fin, inicio];
+  const plan = construirPlanAsignacion(visitas, primerDiaMes(mesDesde), ultimoDiaMes(mesHasta));
+
+  const textoBoton = exportarBtn.textContent;
+  exportarBtn.disabled = true;
+  exportarBtn.textContent = 'Generando…';
+
+  try {
+    const { default: writeExcelFile } = await import('write-excel-file/browser');
+    await writeExcelFile(construirDatosExcel(plan), {
+      sheet: 'S-13_S',
+      columns: columnasExcel(plan),
+      showGridLines: false,
+    }).toFile(`S-13_S_${mesDesde}_${mesHasta}.xlsx`);
+    mostrarMensaje(mensaje, 'Excel exportado correctamente.', 'exito');
+  } catch (error) {
+    const detalle = error instanceof Error ? error.message : String(error);
+    mostrarMensaje(mensaje, `No se pudo exportar el Excel: ${detalle}`, 'error');
+  } finally {
+    exportarBtn.disabled = false;
+    exportarBtn.textContent = textoBoton;
+  }
+}
+
 function renderEstado(estado: EstadoVisitas): void {
   if (estado.error) {
     mostrarMensaje(mensaje, `No se pudo cargar el plan: ${estado.error}`, 'error');
+    exportarBtn.disabled = true;
   } else if (!estado.cargado) {
     mostrarMensaje(mensaje, 'Cargando plan de asignación…', 'info');
     tabla.innerHTML = '';
+    exportarBtn.disabled = true;
     return;
   } else {
     mostrarMensaje(mensaje, '', 'info');
+    exportarBtn.disabled = false;
   }
 
   visitas = estado.visitas;
@@ -138,4 +150,5 @@ mesInicioInput.value = sumarMeses(mesFinInput.value, -3);
 
 mesInicioInput.addEventListener('change', render);
 mesFinInput.addEventListener('change', render);
+exportarBtn.addEventListener('click', exportar);
 suscribir(renderEstado);
